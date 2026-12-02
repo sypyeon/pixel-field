@@ -15,15 +15,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 #fx.rain{opacity:.45;background-image:repeating-linear-gradient(105deg,transparent 0 22px,rgba(255,255,255,.6) 22px 24px,transparent 24px 64px)}
 #fx.snow{opacity:.75;background-image:radial-gradient(#fff 2px,transparent 2.5px),radial-gradient(#fff 1.5px,transparent 2px);background-size:90px 90px,60px 60px;background-position:0 0,30px 40px}
 
-.walker{position:absolute;width:0;height:0;animation:walk var(--dur) linear var(--delay) infinite}
-.facing{position:absolute;left:0;bottom:0;animation:face var(--dur) step-end var(--delay) infinite}
-.hop{position:absolute;left:0;bottom:0;transform:translateX(-50%);animation:hop var(--hop) ease-in-out infinite}
-.hop img{display:block;zoom:2;image-rendering:pixelated}
-.shadow{position:absolute;left:-36px;bottom:-6px;width:72px;height:12px;border-radius:50%;background:rgba(40,70,40,.25)}
-.still .walker,.still .facing,.still .hop{animation:none}
-@keyframes walk{0%{transform:translateX(0)}40%{transform:translateX(var(--dx))}50%{transform:translateX(var(--dx))}90%{transform:translateX(0)}100%{transform:translateX(0)}}
-@keyframes face{0%{transform:scaleX(var(--f1))}45%{transform:scaleX(var(--f2))}95%{transform:scaleX(var(--f1))}100%{transform:scaleX(var(--f1))}}
-@keyframes hop{0%,84%,100%{transform:translate(-50%,0)}89%{transform:translate(-50%,-14px)}94%{transform:translate(-50%,0)}}
+#mons{position:absolute;left:0;top:0;width:1280px;height:720px;image-rendering:pixelated}
 
 .info{position:absolute;left:88px;top:84px;display:flex;flex-direction:column;gap:6px;text-shadow:4px 4px 0 var(--sh)}
 .date{font-size:20px;letter-spacing:.05em}
@@ -41,7 +33,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 <div id="app">
   <div id="tint"></div>
   <div id="fx"></div>
-  <div id="mons"></div>
+  <canvas id="mons" width="1280" height="720"></canvas>
 
   <div class="info">
     <div id="date" class="date"></div>
@@ -143,20 +135,153 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     while (ids.length < 4) { var n = 1 + Math.floor(rnd() * 386); if (ids.indexOf(n) < 0) ids.push(n); }
     return ids;
   }
+  /* 포켓몬은 캔버스 한 장에 1초에 FPS번만 그려요.
+     (GIF를 그대로 띄우면 GIF마다 따로 프레임이 바뀌어서 화면을 1초에 수십 번 다시 그려요.) */
+  var FPS = 10;
+  var mons = [], monsGen = 0, monsT0 = 0, drawTimer = null;
+  function decodeGif(buf) {
+    var b = new Uint8Array(buf), p = 13;
+    if (String.fromCharCode(b[0], b[1], b[2]) !== 'GIF') throw new Error('not gif');
+    var W = b[6] | b[7] << 8, H = b[8] | b[9] << 8, gct = null;
+    if (b[10] & 0x80) { var n = 3 << ((b[10] & 7) + 1); gct = b.subarray(p, p + n); p += n; }
+    var screen = new Uint8ClampedArray(W * H * 4), frames = [], delay = 0, trans = -1, disposal = 0;
+    var skip = function () { var k; while ((k = b[p++])) p += k; };
+    while (p < b.length) {
+      var c = b[p++];
+      if (c === 0x3B) break;
+      if (c === 0x21) {
+        if (b[p++] === 0xF9) {
+          var pk = b[p + 1];
+          delay = (b[p + 2] | b[p + 3] << 8) * 10;
+          trans = pk & 1 ? b[p + 4] : -1;
+          disposal = (pk >> 2) & 7;
+        }
+        skip();
+      } else if (c === 0x2C) {
+        var ix = b[p] | b[p + 1] << 8, iy = b[p + 2] | b[p + 3] << 8, iw = b[p + 4] | b[p + 5] << 8, ih = b[p + 6] | b[p + 7] << 8, f = b[p + 8];
+        p += 9;
+        var pal = gct;
+        if (f & 0x80) { var m = 3 << ((f & 7) + 1); pal = b.subarray(p, p + m); p += m; }
+        var min = b[p++], parts = [], len = 0, k;
+        while ((k = b[p++])) { parts.push(b.subarray(p, p + k)); len += k; p += k; }
+        var data = new Uint8Array(len), o = 0;
+        parts.forEach(function (q) { data.set(q, o); o += q.length; });
+        var idx = lzw(min, data, iw * ih), rows = [];
+        if (f & 0x40) [[0, 8], [4, 8], [2, 4], [1, 2]].forEach(function (r) { for (var y = r[0]; y < ih; y += r[1]) rows.push(y); });
+        var saved = disposal === 3 ? screen.slice() : null;
+        for (var r = 0; r < ih; r++) {
+          var y = (f & 0x40) ? rows[r] : r;
+          if (iy + y >= H) continue;
+          for (var x = 0; x < iw && ix + x < W; x++) {
+            var ci = idx[r * iw + x];
+            if (ci === trans || !pal) continue;
+            var d = ((iy + y) * W + ix + x) * 4;
+            screen[d] = pal[ci * 3]; screen[d + 1] = pal[ci * 3 + 1]; screen[d + 2] = pal[ci * 3 + 2]; screen[d + 3] = 255;
+          }
+        }
+        var cv = document.createElement('canvas');
+        cv.width = W; cv.height = H;
+        cv.getContext('2d').putImageData(new ImageData(screen.slice(), W, H), 0, 0);
+        frames.push({ img: cv, d: delay < 20 ? 100 : delay });
+        if (disposal === 2) {
+          for (var yy = iy; yy < iy + ih && yy < H; yy++) screen.fill(0, (yy * W + ix) * 4, (yy * W + Math.min(ix + iw, W)) * 4);
+        } else if (saved) screen = saved;
+        delay = 0; trans = -1; disposal = 0;
+      } else break;
+    }
+    if (!frames.length) throw new Error('no frames');
+    return frames;
+  }
+  function lzw(min, data, n) {
+    var out = new Uint8Array(n), clear = 1 << min, eoi = clear + 1;
+    var size = min + 1, mask = (1 << size) - 1, avail = clear + 2, old = -1, first = 0;
+    var prefix = new Uint16Array(4096), suffix = new Uint8Array(4096), stack = new Uint8Array(4097);
+    for (var c = 0; c < clear; c++) suffix[c] = c;
+    var op = 0, i = 0, acc = 0, bits = 0;
+    while (op < n) {
+      while (bits < size) { if (i >= data.length) return out; acc |= data[i++] << bits; bits += 8; }
+      var code = acc & mask;
+      acc >>>= size; bits -= size;
+      if (code === clear) { size = min + 1; mask = (1 << size) - 1; avail = clear + 2; old = -1; continue; }
+      if (code === eoi) break;
+      if (old < 0) { out[op++] = suffix[code]; old = first = code; continue; }
+      var cur = code, sp = 0;
+      if (code >= avail) { stack[sp++] = first; code = old; }
+      while (code >= clear) { stack[sp++] = suffix[code]; code = prefix[code]; }
+      first = suffix[code];
+      stack[sp++] = first;
+      if (avail < 4096) {
+        prefix[avail] = old; suffix[avail] = first; avail++;
+        if ((avail & mask) === 0 && avail < 4096) { size++; mask += avail; }
+      }
+      old = cur;
+      while (sp > 0 && op < n) out[op++] = stack[--sp];
+    }
+    return out;
+  }
+  function loadSprite(id) {
+    var url = SPR + 'versions/generation-v/black-white/animated/' + id + '.gif';
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(decodeGif)
+      .catch(function () {
+        return new Promise(function (ok, no) {
+          var img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = function () { ok([{ img: img, d: 1e9 }]); };
+          img.onerror = no;
+          img.src = SPR + 'versions/generation-iii/emerald/' + id + '.png';
+        });
+      });
+  }
   function buildMons(ids) {
-    var box = $('mons');
-    box.textContent = '';
+    var gen = ++monsGen;
+    mons = [];
+    monsT0 = performance.now();
     ids.forEach(function (id, i) {
-      var s = SPOTS[i];
-      var w = document.createElement('div');
-      w.className = 'walker';
-      w.style.cssText = 'left:' + s.x + 'px;top:' + s.y + 'px;z-index:' + s.y + ';--dx:' + s.dx + 'px;--dur:' + s.dur + 's;--delay:' + s.delay + 's;--hop:' + s.hop + 's;--f1:' + (s.dx > 0 ? -1 : 1) + ';--f2:' + (s.dx > 0 ? 1 : -1);
-      w.innerHTML = '<div class="shadow"></div><div class="facing"><div class="hop"><img alt=""></div></div>';
-      var img = w.querySelector('img');
-      img.onerror = function () { img.onerror = null; img.src = SPR + 'versions/generation-iii/emerald/' + id + '.png'; };
-      img.src = SPR + 'versions/generation-v/black-white/animated/' + id + '.gif';
-      box.appendChild(w);
+      loadSprite(id).then(function (frames) {
+        if (gen !== monsGen) return;
+        var total = frames.reduce(function (a, f) { return a + f.d; }, 0);
+        mons.push({ s: SPOTS[i], frames: frames, total: total });
+        mons.sort(function (a, b) { return a.s.y - b.s.y; });
+        drawMons();
+      }).catch(function () {});
     });
+  }
+  function walkAt(s, t) {
+    // CSS 시절 @keyframes walk / face와 같은 모양: 40% 동안 가고, 10% 쉬고, 40% 동안 돌아오고, 10% 쉬어요.
+    var q = (((t - s.delay) % s.dur) + s.dur) % s.dur / s.dur;
+    var off = q < 0.4 ? s.dx * q / 0.4 : q < 0.5 ? s.dx : q < 0.9 ? s.dx * (1 - (q - 0.5) / 0.4) : 0;
+    var right = s.dx > 0, face = (q < 0.45 || q >= 0.95) ? !right : right; // true면 오른쪽을 봐요(원본 그림은 왼쪽을 봐요)
+    return { off: Math.round(off / 2) * 2, flip: face };
+  }
+  function hopAt(s, t) {
+    var q = (t % s.hop) / s.hop, e = function (u) { return u * u * (3 - 2 * u); };
+    var h = q < 0.84 ? 0 : q < 0.89 ? e((q - 0.84) / 0.05) : q < 0.94 ? 1 - e((q - 0.89) / 0.05) : 0;
+    return -Math.round(h * 7) * 2;
+  }
+  function drawMons() {
+    var cv = $('mons'), cx = cv.getContext('2d'), now = performance.now(), t = (now - monsT0) / 1000;
+    cx.clearRect(0, 0, cv.width, cv.height);
+    cx.imageSmoothingEnabled = false;
+    mons.forEach(function (m) {
+      var s = m.s, w = P.motion ? walkAt(s, t) : { off: 0, flip: false }, hy = P.motion ? hopAt(s, t) : 0;
+      var x = s.x + w.off;
+      cx.fillStyle = 'rgba(40,70,40,.25)';
+      cx.beginPath();
+      cx.ellipse(x, s.y, 36, 6, 0, 0, Math.PI * 2);
+      cx.fill();
+      var ft = m.total > 0 ? now % m.total : 0, f = m.frames[0];
+      for (var i = 0; i < m.frames.length; i++) { f = m.frames[i]; if (ft < f.d) break; ft -= f.d; }
+      var iw = f.img.width * 2, ih = f.img.height * 2;
+      cx.save();
+      cx.translate(x, s.y + hy);
+      if (w.flip) cx.scale(-1, 1);
+      cx.drawImage(f.img, -Math.round(iw / 2), -ih, iw, ih);
+      cx.restore();
+    });
+  }
+  function startDrawing() {
+    if (drawTimer) clearInterval(drawTimer);
+    drawTimer = setInterval(drawMons, 1000 / FPS);
   }
   function loadMons(key) {
     var ids = pickIds(key);
@@ -175,7 +300,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       store.set('field.mons', { key: key, names: names });
     }).catch(function () {});
   }
-  function applyMotion() { $('app').classList.toggle('still', !P.motion); }
+  function applyMotion() { drawMons(); }
 
   /* ---------- 날씨 (Open-Meteo) ---------- */
   var KO = {
@@ -293,6 +418,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
   var cached = store.get('field.wx');
   if (cached && cached.data && cached.key === P.city + '|' + P.units) paintWx(cached.data);
   applyMotion();
+  startDrawing();
   tick();
   pollSys();
   scheduleWx(1500);
