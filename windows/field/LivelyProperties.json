@@ -1,0 +1,10 @@
+{
+  "lblWx": { "type": "label", "value": "날씨" },
+  "city": { "type": "textbox", "value": "서울", "text": "도시", "help": "예: 서울, 부산, 수원, Tokyo. 위도,경도(37.56,126.97)로 입력해도 돼요." },
+  "units": { "type": "dropdown", "value": 0, "items": ["섭씨 (°C)", "화씨 (°F)"], "text": "온도 단위" },
+  "refresh": { "type": "dropdown", "value": 1, "items": ["15분", "30분", "1시간"], "text": "날씨 갱신 주기" },
+  "lblLook": { "type": "label", "value": "모양" },
+  "motion": { "type": "checkbox", "value": true, "text": "포켓몬 움직이기" },
+  "autoTime": { "type": "checkbox", "value": true, "text": "해 지면 노을/밤 색으로 바꾸기" },
+  "clock24": { "type": "checkbox", "value": true, "text": "24시간제" }
+}

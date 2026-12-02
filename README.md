@@ -1,0 +1,62 @@
+# pixel-field
+
+픽셀 들판 위를 포켓몬 4마리가 걸어다니는 가벼운 배경화면이에요.
+시계, 날씨, CPU/RAM 사용률을 픽셀 글꼴로 함께 보여줘요.
+
+- **오늘의 포켓몬:** 1~3세대(386마리) 중 날짜마다 4마리를 골라요. 움직이는 스프라이트로 제자리에서 움직이고, 들판을 좌우로 걷고, 가끔 깡충 뛰어요.
+- **시간대별 색:** 설정한 도시의 일출·일몰 시간에 맞춰 낮 → 노을 → 밤 색으로 바뀌어요.
+- **날씨:** 비나 눈이 오면 화면이 회색빛으로 바뀌고 빗줄기나 눈송이가 깔려요.
+- **가벼움:** 움직이는 건 작은 스프라이트 4개뿐이에요. 시계는 1분, 날씨는 30분마다 갱신해요.
+
+## 배경 사진은 직접 넣어야 해요
+
+배경으로 쓴 픽셀 들판 사진은 다른 작가의 그림이라 이 저장소에 넣지 않았어요.
+마음에 드는 사진(16:9 또는 16:10 권장)을 **`field-bg.jpg`** 라는 이름으로 아래 위치에 넣어 주세요.
+
+- 윈도우: `windows/field/`, `windows/field-plain/`
+- 우분투: `ubuntu/web/`
+
+사진이 없으면 하늘색 단색 배경으로 떠요.
+
+## 윈도우 (Lively Wallpaper)
+
+[Lively Wallpaper](https://www.rocksdanister.com/lively/)가 필요해요.
+
+| 폴더 | 내용 |
+|---|---|
+| `windows/field` | 포켓몬, 시계, 날씨, CPU/RAM이 있는 주 배경화면 |
+| `windows/field-plain` | 사진과 시간대별 색만 있는 보조 모니터용 배경화면 (CPU를 거의 안 써요) |
+
+1. 각 폴더에 `field-bg.jpg`를 넣어요.
+2. 폴더 안의 파일들을 zip으로 묶어요. 폴더째가 아니라, `index.html`이 zip 맨 위에 오게 묶어요.
+3. Lively에서 **+ (배경화면 추가)** 를 눌러 zip을 고르고, 원하는 모니터에 적용해요.
+4. 도시, 24시간제 같은 설정은 Lively에서 배경화면의 **사용자 지정** 메뉴로 바꿀 수 있어요.
+
+CPU/RAM 표시는 Lively의 시스템 정보 기능을 써요. 이 기능 때문에 CPU를 2% 정도 써요.
+
+## 우분투 24.04 (GNOME, Xorg 세션)
+
+1. `ubuntu/web/`에 `field-bg.jpg`를 넣어요.
+2. `ubuntu` 폴더에서 실행해요.
+   ```bash
+   bash install.sh
+   ```
+3. 로그아웃 → 로그인 화면에서 이름 클릭 → 오른쪽 아래 톱니바퀴 → **Ubuntu on Xorg** → 로그인.
+
+이후에는 로그인할 때마다 자동으로 떠요. 기본 Wayland 세션에서는 바탕화면 뒤에 창을 깔 수 없어서 Xorg 세션이 필요해요.
+
+- 설정: `~/.local/share/pixel-field/web/config.js`
+- 다시 실행: `pkill -f pixel-field.py; nohup python3 ~/.local/share/pixel-field/pixel-field.py >/dev/null 2>&1 &`
+- 다른 모니터에 띄우기: 실행할 때 앞에 `PF_MONITOR=1` (0부터 시작하는 모니터 번호)
+- 지우기: `bash uninstall.sh`
+
+## 사용한 것들
+
+- 포켓몬 스프라이트와 이름: [PokeAPI](https://pokeapi.co/) ([sprites](https://github.com/PokeAPI/sprites)). 실행할 때 불러오고, 이 저장소에는 들어 있지 않아요.
+- 날씨, 일출·일몰: [Open-Meteo](https://open-meteo.com/)
+- 픽셀 글꼴: [Galmuri](https://github.com/quiple/galmuri) (SIL Open Font License)
+
+## 알림
+
+비공식 팬 프로젝트예요. 포켓몬과 관련된 이름, 이미지, 상표의 권리는 Nintendo, Creatures Inc., GAME FREAK inc.에 있어요.
+이 저장소의 코드는 [MIT 라이선스](LICENSE)를 따라요.

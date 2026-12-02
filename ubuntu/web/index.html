@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Pixel Field</title>
+<style>
+@font-face{font-family:'Galmuri11';src:url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11.woff2') format('woff2');font-weight:400}
+@font-face{font-family:'Galmuri11';src:url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11-Bold.woff2') format('woff2');font-weight:700}
+:root{--sh:#4a9ad0}
+html,body{margin:0;height:100%;background:#7ec8f5;overflow:hidden}
+body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-smoothing:none;user-select:none;cursor:default}
+#app{position:absolute;left:0;top:0;width:1280px;height:720px;overflow:hidden;transform-origin:0 0;background:#7ec8f5 url('field-bg.jpg') center bottom/cover no-repeat;image-rendering:pixelated}
+#tint{position:absolute;inset:0;pointer-events:none;transition:background 3s}
+#fx{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 2s}
+#fx.rain{opacity:.45;background-image:repeating-linear-gradient(105deg,transparent 0 22px,rgba(255,255,255,.6) 22px 24px,transparent 24px 64px)}
+#fx.snow{opacity:.75;background-image:radial-gradient(#fff 2px,transparent 2.5px),radial-gradient(#fff 1.5px,transparent 2px);background-size:90px 90px,60px 60px;background-position:0 0,30px 40px}
+
+.walker{position:absolute;width:0;height:0;animation:walk var(--dur) linear var(--delay) infinite}
+.facing{position:absolute;left:0;bottom:0;animation:face var(--dur) step-end var(--delay) infinite}
+.hop{position:absolute;left:0;bottom:0;transform:translateX(-50%);animation:hop var(--hop) ease-in-out infinite}
+.hop img{display:block;zoom:2;image-rendering:pixelated}
+.shadow{position:absolute;left:-36px;bottom:-6px;width:72px;height:12px;border-radius:50%;background:rgba(40,70,40,.25)}
+.still .walker,.still .facing,.still .hop{animation:none}
+@keyframes walk{0%{transform:translateX(0)}40%{transform:translateX(var(--dx))}50%{transform:translateX(var(--dx))}90%{transform:translateX(0)}100%{transform:translateX(0)}}
+@keyframes face{0%{transform:scaleX(var(--f1))}45%{transform:scaleX(var(--f2))}95%{transform:scaleX(var(--f1))}100%{transform:scaleX(var(--f1))}}
+@keyframes hop{0%,84%,100%{transform:translate(-50%,0)}89%{transform:translate(-50%,-14px)}94%{transform:translate(-50%,0)}}
+
+.info{position:absolute;left:88px;top:84px;display:flex;flex-direction:column;gap:6px;text-shadow:4px 4px 0 var(--sh)}
+.date{font-size:20px;letter-spacing:.05em}
+.clock{font-size:120px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.wx{font-size:22px;margin-top:6px}
+.friends{position:absolute;right:72px;top:92px;font-size:16px;text-align:right;text-shadow:2px 2px 0 var(--sh)}
+.friends span{font-size:20px}
+.sys{position:absolute;left:918px;top:162px;width:300px;display:flex;flex-direction:column;gap:14px}
+.row{display:flex;justify-content:space-between;font-size:16px;text-shadow:2px 2px 0 var(--sh)}
+.bar{margin-top:6px;height:16px;background:#fff;padding:4px;box-sizing:border-box;box-shadow:4px 4px 0 var(--sh)}
+.bar i{display:block;height:100%;width:0;background:#58d080}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tint"></div>
+  <div id="fx"></div>
+  <div id="mons"></div>
+
+  <div class="info">
+    <div id="date" class="date"></div>
+    <div id="clock" class="clock">--:--</div>
+    <div id="wx" class="wx">날씨 불러오는 중…</div>
+  </div>
+  <div class="friends">오늘의 친구들<br><span id="names"></span></div>
+  <div class="sys">
+    <div><div class="row"><span>CPU</span><span id="cpuVal">--</span></div><div class="bar"><i id="cpuBar"></i></div></div>
+    <div><div class="row"><span>RAM</span><span id="ramVal">--</span></div><div class="bar"><i id="ramBar"></i></div></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var P = { city: '서울', units: 0, refresh: 1, motion: true, autoTime: true, clock24: true };
+  var C = window.PF_CONFIG || {};
+  Object.keys(P).forEach(function (k) { if (C[k] !== undefined) P[k] = C[k]; });
+  var $ = function (id) { return document.getElementById(id); };
+  var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  /* ---------- 화면 맞추기 ---------- */
+  function fit() {
+    var z = Math.min(window.innerWidth / 1280, window.innerHeight / 720) || 1;
+    $('app').style.transform = 'translate(' + ((window.innerWidth - 1280 * z) / 2) + 'px,' + ((window.innerHeight - 720 * z) / 2) + 'px) scale(' + z + ')';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  /* ---------- 시간대 색 (낮 / 노을 / 밤) ---------- */
+  var sun = null, wxKind = '';
+  function phase() {
+    if (!P.autoTime) return 'day';
+    var now = Date.now(), d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    if (sun && sun.rise && sun.set) {
+      if (now < sun.rise - 30 * 60000 || now > sun.set + 40 * 60000) return 'night';
+      if (now > sun.set - 60 * 60000 || now < sun.rise + 30 * 60000) return 'evening';
+      return 'day';
+    }
+    if (h >= 19 || h < 6) return 'night';
+    if (h >= 17) return 'evening';
+    return 'day';
+  }
+  var themeKey = '';
+  function applyTheme() {
+    var p = phase(), wet = wxKind === 'rain' || wxKind === 'snow';
+    var key = p + wet;
+    if (key === themeKey) return;
+    themeKey = key;
+    var tint = {
+      day: wet ? 'rgba(70,90,110,0.35)' : 'transparent',
+      evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
+      night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
+    }[p];
+    var sh = { day: wet ? '#4a6378' : '#4a9ad0', evening: '#a0506a', night: '#0c1030' }[p];
+    $('tint').style.background = tint;
+    document.documentElement.style.setProperty('--sh', sh);
+  }
+
+  /* ---------- 시계 ---------- */
+  var DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  var dayKey = '', tickTimer = null;
+  function renderClock() {
+    var d = new Date(), h = d.getHours();
+    $('clock').textContent = (P.clock24 ? pad(h) : String(h % 12 || 12)) + ':' + pad(d.getMinutes());
+    $('date').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DOW[d.getDay()] + '요일' + (P.clock24 ? '' : (h < 12 ? ' · 오전' : ' · 오후'));
+    var key = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    if (key !== dayKey) { dayKey = key; loadMons(key); }
+    applyTheme();
+  }
+  function tick() {
+    clearTimeout(tickTimer);
+    renderClock();
+    var d = new Date();
+    tickTimer = setTimeout(tick, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 30);
+  }
+
+  /* ---------- 오늘의 포켓몬 (PokeAPI, 1~3세대 중 날짜별 4마리) ---------- */
+  var SPR = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/';
+  // x: 시작 위치(발 중앙), y: 발 높이, dx: 걷는 거리(+오른쪽), dur: 왕복 시간(초), hop: 깡충 주기(초)
+  var SPOTS = [
+    { x: 560, y: 656, dx: 180, dur: 26, delay: -3, hop: 4.3 },
+    { x: 760, y: 616, dx: -170, dur: 31, delay: -11, hop: 3.7 },
+    { x: 900, y: 668, dx: 200, dur: 23, delay: -17, hop: 5.1 },
+    { x: 1080, y: 624, dx: -190, dur: 29, delay: -6, hop: 6.2 }
+  ];
+  function pickIds(key) {
+    var s = 0;
+    for (var i = 0; i < key.length; i++) s = (s * 31 + key.charCodeAt(i)) >>> 0;
+    var rnd = function () { s = (s + 0x6D2B79F5) >>> 0; var t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    var ids = [];
+    while (ids.length < 4) { var n = 1 + Math.floor(rnd() * 386); if (ids.indexOf(n) < 0) ids.push(n); }
+    return ids;
+  }
+  function buildMons(ids) {
+    var box = $('mons');
+    box.textContent = '';
+    ids.forEach(function (id, i) {
+      var s = SPOTS[i];
+      var w = document.createElement('div');
+      w.className = 'walker';
+      w.style.cssText = 'left:' + s.x + 'px;top:' + s.y + 'px;z-index:' + s.y + ';--dx:' + s.dx + 'px;--dur:' + s.dur + 's;--delay:' + s.delay + 's;--hop:' + s.hop + 's;--f1:' + (s.dx > 0 ? -1 : 1) + ';--f2:' + (s.dx > 0 ? 1 : -1);
+      w.innerHTML = '<div class="shadow"></div><div class="facing"><div class="hop"><img alt=""></div></div>';
+      var img = w.querySelector('img');
+      img.onerror = function () { img.onerror = null; img.src = SPR + 'versions/generation-iii/emerald/' + id + '.png'; };
+      img.src = SPR + 'versions/generation-v/black-white/animated/' + id + '.gif';
+      box.appendChild(w);
+    });
+  }
+  function loadMons(key) {
+    var ids = pickIds(key);
+    buildMons(ids);
+    var c = store.get('field.mons');
+    if (c && c.key === key && c.names) { $('names').textContent = c.names.join(' · '); return; }
+    $('names').textContent = ids.map(function (id) { return 'No.' + id; }).join(' · ');
+    Promise.all(ids.map(function (id) {
+      return fetch('https://pokeapi.co/api/v2/pokemon-species/' + id).then(function (r) { return r.json(); }).then(function (d) {
+        var ko = (d.names || []).filter(function (n) { return n.language && n.language.name === 'ko'; })[0];
+        return ko ? ko.name : d.name;
+      });
+    })).then(function (names) {
+      if (dayKey !== key) return;
+      $('names').textContent = names.join(' · ');
+      store.set('field.mons', { key: key, names: names });
+    }).catch(function () {});
+  }
+  function applyMotion() { $('app').classList.toggle('still', !P.motion); }
+
+  /* ---------- 날씨 (Open-Meteo) ---------- */
+  var KO = {
+    '서울': 'Seoul', '부산': 'Busan', '인천': 'Incheon', '대구': 'Daegu', '대전': 'Daejeon', '광주': 'Gwangju',
+    '울산': 'Ulsan', '세종': 'Sejong', '수원': 'Suwon', '성남': 'Seongnam', '고양': 'Goyang', '용인': 'Yongin',
+    '부천': 'Bucheon', '안산': 'Ansan', '안양': 'Anyang', '화성': 'Hwaseong', '평택': 'Pyeongtaek', '시흥': 'Siheung',
+    '김포': 'Gimpo', '파주': 'Paju', '의정부': 'Uijeongbu', '남양주': 'Namyangju', '하남': 'Hanam', '광명': 'Gwangmyeong',
+    '청주': 'Cheongju', '천안': 'Cheonan', '전주': 'Jeonju', '창원': 'Changwon', '포항': 'Pohang', '김해': 'Gimhae',
+    '구미': 'Gumi', '경주': 'Gyeongju', '안동': 'Andong', '진주': 'Jinju', '목포': 'Mokpo', '여수': 'Yeosu',
+    '순천': 'Suncheon', '춘천': 'Chuncheon', '원주': 'Wonju', '강릉': 'Gangneung', '속초': 'Sokcho', '제주': 'Jeju City',
+    '서귀포': 'Seogwipo', '군산': 'Gunsan', '익산': 'Iksan', '거제': 'Geoje', '양산': 'Yangsan', '통영': 'Tongyeong'
+  };
+  function describe(code, isDay) {
+    if (code === 0) return ['clear', isDay ? '맑음' : '맑은 밤'];
+    if (code === 1) return ['clear', isDay ? '대체로 맑음' : '대체로 맑은 밤'];
+    if (code === 2) return ['cloud', '구름 조금'];
+    if (code === 3) return ['cloud', '흐림'];
+    if (code === 45 || code === 48) return ['cloud', '안개'];
+    if (code >= 51 && code <= 57) return ['rain', '이슬비'];
+    if (code >= 61 && code <= 67) return ['rain', '비'];
+    if (code >= 71 && code <= 77) return ['snow', '눈'];
+    if (code >= 80 && code <= 82) return ['rain', '소나기'];
+    if (code === 85 || code === 86) return ['snow', '눈'];
+    if (code >= 95) return ['rain', '뇌우'];
+    return ['cloud', '-'];
+  }
+  var geoCache = {}, wxSeq = 0, wxTimer = null, wxDebounce = null, wxAt = 0;
+  var REFRESH_MIN = [15, 30, 60];
+  function geocode(city) {
+    var m = city.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) return Promise.resolve({ lat: +m[1], lon: +m[2] });
+    if (geoCache[city]) return Promise.resolve(geoCache[city]);
+    var base = city.replace(/\s+/g, '').replace(/(특별자치시|특별자치도|특별시|광역시|시|군)$/, '');
+    var q = KO[base] || city;
+    return fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=ko&name=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (g) {
+        var rs = ((g && g.results) || []).filter(function (x) { return /^PPL/.test(x.feature_code || ''); });
+        if (!rs.length) throw new Error('notfound');
+        rs.sort(function (a, b) { return (b.population || 0) - (a.population || 0); });
+        return (geoCache[city] = { lat: rs[0].latitude, lon: rs[0].longitude });
+      });
+  }
+  function paintWx(w) {
+    wxKind = w.kind;
+    if (w.rise && w.set) sun = { rise: w.rise, set: w.set };
+    $('wx').textContent = w.city + ' · ' + w.label + ' ' + w.temp + ' (' + w.hi + ' / ' + w.lo + ')';
+    $('fx').className = w.kind === 'rain' || w.kind === 'snow' ? w.kind : '';
+    themeKey = ''; applyTheme();
+  }
+  function loadWx() {
+    clearTimeout(wxTimer);
+    var city = (P.city || '').trim();
+    if (!city) { $('wx').textContent = 'config.js에서 도시를 입력하세요'; return; }
+    var my = ++wxSeq, f = P.units === 1;
+    geocode(city).then(function (p) {
+      return fetch('https://api.open-meteo.com/v1/forecast?latitude=' + p.lat + '&longitude=' + p.lon +
+        '&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1' +
+        (f ? '&temperature_unit=fahrenheit' : '')).then(function (r) { return r.json(); });
+    }).then(function (w) {
+      if (my !== wxSeq) return;
+      var c = w.current, dly = w.daily, desc = describe(c.weather_code, c.is_day === 1);
+      var data = {
+        city: city, kind: desc[0], label: desc[1], temp: Math.round(c.temperature_2m) + '°',
+        hi: Math.round(dly.temperature_2m_max[0]) + '°', lo: Math.round(dly.temperature_2m_min[0]) + '°',
+        rise: dly.sunrise[0] * 1000, set: dly.sunset[0] * 1000
+      };
+      paintWx(data);
+      store.set('field.wx', { key: city + '|' + P.units, data: data });
+      wxAt = Date.now();
+      wxTimer = setTimeout(loadWx, REFRESH_MIN[P.refresh] * 60000);
+    }).catch(function (e) {
+      if (my !== wxSeq) return;
+      $('wx').textContent = city + ' · ' + (e && e.message === 'notfound' ? '도시를 찾지 못했어요' : '날씨를 불러오지 못했어요');
+      wxTimer = setTimeout(loadWx, 5 * 60000);
+    });
+  }
+  function scheduleWx(delay) {
+    clearTimeout(wxDebounce);
+    wxDebounce = setTimeout(loadWx, delay == null ? 900 : delay);
+  }
+
+  /* ---------- CPU / RAM ---------- */
+  var sysTimer = null, shown = { cpu: -1, ram: -1 };
+  var num = function (v) { v = parseFloat(v); return isFinite(v) ? v : 0; };
+  var clamp = function (v) { return Math.max(0, Math.min(100, Math.round(v))); };
+  function setBar(id, v) {
+    if (shown[id] === v) return;
+    shown[id] = v;
+    var bar = $(id + 'Bar');
+    bar.style.width = v + '%';
+    bar.style.backgroundColor = v >= 85 ? '#f85838' : (v >= 60 ? '#f8c830' : '#58d080');
+    $(id + 'Val').textContent = v + '%';
+  }
+  // pixel-field.py가 /sys 주소로 CPU·RAM 사용률(%)을 알려줘요.
+  function pollSys() {
+    clearTimeout(sysTimer);
+    if (document.hidden) return;
+    fetch('/sys', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (o) {
+      if (o && o.cpu != null) setBar('cpu', clamp(num(o.cpu)));
+      if (o && o.ram != null) setBar('ram', clamp(num(o.ram)));
+    }).catch(function () {}).then(function () {
+      sysTimer = setTimeout(pollSys, 2000);
+    });
+  }
+
+  function resume() {
+    tick();
+    pollSys();
+    if (Date.now() - wxAt > REFRESH_MIN[P.refresh] * 60000) scheduleWx(300);
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) resume(); });
+
+  /* ---------- 시작 ---------- */
+  var cached = store.get('field.wx');
+  if (cached && cached.data && cached.key === P.city + '|' + P.units) paintWx(cached.data);
+  applyMotion();
+  tick();
+  pollSys();
+  scheduleWx(1500);
+})();
+</script>
+</body>
+</html>

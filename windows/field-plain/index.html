@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Pixel Field Plain</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f5}
+#bg{position:absolute;inset:0;background:#7ec8f5 url('field-bg.jpg') center bottom/cover no-repeat;image-rendering:pixelated}
+#tint{position:absolute;inset:0;transition:background 3s}
+#fx{position:absolute;inset:0;opacity:0;transition:opacity 2s}
+#fx.rain{opacity:.45;background-image:repeating-linear-gradient(105deg,transparent 0 33px,rgba(255,255,255,.6) 33px 36px,transparent 36px 96px)}
+#fx.snow{opacity:.75;background-image:radial-gradient(#fff 3px,transparent 3.5px),radial-gradient(#fff 2px,transparent 2.5px);background-size:135px 135px,90px 90px;background-position:0 0,45px 60px}
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div id="tint"></div>
+<div id="fx"></div>
+<script>
+(function () {
+  'use strict';
+  // 모니터 2용: 사진 + 시간대(낮/노을/밤) 색 + 비·눈 표시만. 움직이는 것 없음.
+  var P = { city: '서울', autoTime: true };
+  var sun = null, kind = '', key = '', wxTimer = null, wxDebounce = null, wxAt = 0;
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  function phase() {
+    if (!P.autoTime) return 'day';
+    var now = Date.now(), d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    if (sun) {
+      if (now < sun.rise - 30 * 60000 || now > sun.set + 40 * 60000) return 'night';
+      if (now > sun.set - 60 * 60000 || now < sun.rise + 30 * 60000) return 'evening';
+      return 'day';
+    }
+    if (h >= 19 || h < 6) return 'night';
+    return h >= 17 ? 'evening' : 'day';
+  }
+  function apply() {
+    var p = phase(), wet = kind === 'rain' || kind === 'snow', k = p + wet;
+    if (k === key) return;
+    key = k;
+    document.getElementById('tint').style.background = {
+      day: wet ? 'rgba(70,90,110,0.35)' : 'transparent',
+      evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
+      night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
+    }[p];
+    document.getElementById('fx').className = wet ? kind : '';
+  }
+  var tickTimer = null;
+  function tick() {
+    clearTimeout(tickTimer);
+    apply();
+    var d = new Date();
+    tickTimer = setTimeout(tick, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 30);
+  }
+
+  var KO = { '서울': 'Seoul', '부산': 'Busan', '인천': 'Incheon', '대구': 'Daegu', '대전': 'Daejeon', '광주': 'Gwangju',
+    '울산': 'Ulsan', '세종': 'Sejong', '수원': 'Suwon', '성남': 'Seongnam', '고양': 'Goyang', '용인': 'Yongin',
+    '청주': 'Cheongju', '천안': 'Cheonan', '전주': 'Jeonju', '창원': 'Changwon', '포항': 'Pohang', '제주': 'Jeju City',
+    '춘천': 'Chuncheon', '원주': 'Wonju', '강릉': 'Gangneung' };
+  function geocode(city) {
+    var m = city.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (m) return Promise.resolve({ lat: +m[1], lon: +m[2] });
+    var base = city.replace(/\s+/g, '').replace(/(특별자치시|특별자치도|특별시|광역시|시|군)$/, '');
+    return fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=ko&name=' + encodeURIComponent(KO[base] || city))
+      .then(function (r) { return r.json(); })
+      .then(function (g) {
+        var rs = ((g && g.results) || []).filter(function (x) { return /^PPL/.test(x.feature_code || ''); });
+        if (!rs.length) throw new Error('notfound');
+        rs.sort(function (a, b) { return (b.population || 0) - (a.population || 0); });
+        return { lat: rs[0].latitude, lon: rs[0].longitude };
+      });
+  }
+  function kindOf(c) {
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return 'snow';
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95) return 'rain';
+    return '';
+  }
+  function use(w) { sun = { rise: w.rise, set: w.set }; kind = w.kind; key = ''; apply(); }
+  function loadWx() {
+    clearTimeout(wxTimer);
+    var city = (P.city || '').trim();
+    if (!city) return;
+    geocode(city).then(function (p) {
+      return fetch('https://api.open-meteo.com/v1/forecast?latitude=' + p.lat + '&longitude=' + p.lon +
+        '&current=weather_code&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1').then(function (r) { return r.json(); });
+    }).then(function (w) {
+      var data = { kind: kindOf(w.current.weather_code), rise: w.daily.sunrise[0] * 1000, set: w.daily.sunset[0] * 1000 };
+      use(data);
+      store.set('plain.wx', { city: city, data: data });
+      wxAt = Date.now();
+      wxTimer = setTimeout(loadWx, 30 * 60000);
+    }).catch(function () { wxTimer = setTimeout(loadWx, 5 * 60000); });
+  }
+  function scheduleWx(ms) { clearTimeout(wxDebounce); wxDebounce = setTimeout(loadWx, ms == null ? 900 : ms); }
+
+  window.livelyPropertyListener = function (k, v) {
+    if (k === 'city') { P.city = String(v || ''); scheduleWx(); }
+    if (k === 'autoTime') { P.autoTime = !!v; key = ''; apply(); }
+  };
+  function resume() { tick(); if (Date.now() - wxAt > 30 * 60000) scheduleWx(300); }
+  window.livelyWallpaperPlaybackChanged = function (d) {
+    try { var s = typeof d === 'string' ? JSON.parse(d) : d; if (s && !s.IsPaused) resume(); } catch (e) {}
+  };
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) resume(); });
+
+  var c = store.get('plain.wx');
+  if (c && c.city === P.city && c.data) use(c.data);
+  tick();
+  scheduleWx(1500);
+})();
+</script>
+</body>
+</html>

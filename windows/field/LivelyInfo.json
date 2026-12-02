@@ -1,0 +1,17 @@
+{
+  "AppVersion": "2.6.1.0",
+  "Title": "Pixel Field",
+  "Thumbnail": "",
+  "Preview": "",
+  "Desc": "픽셀 들판 위를 걸어다니는 오늘의 포켓몬 4마리와 시계, 날씨, CPU/RAM",
+  "Author": "",
+  "License": "",
+  "Contact": "",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--system-information",
+  "IsAbsolutePath": false,
+  "Id": "diorama",
+  "Tags": ["pixel", "pokemon", "clock", "weather"],
+  "Version": 1
+}
