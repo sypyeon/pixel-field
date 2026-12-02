@@ -3,7 +3,9 @@
 
 - 127.0.0.1에 작은 웹 서버를 열어 web 폴더와 /sys(CPU·RAM 사용률)를 제공해요.
 - GTK 창을 '바탕화면' 종류로 만들어 다른 창들 아래에 깔아요. (Ubuntu on Xorg 세션 전용)
-- 환경 변수 PF_MONITOR=번호 로 띄울 모니터를 고를 수 있어요. 기본은 주 모니터.
+- 주 모니터에는 index.html(포켓몬·시계·날씨·CPU/RAM), 나머지 모니터에는 plain.html(사진+시간대 색)을 띄워요.
+- 환경 변수 PF_MONITOR=번호 로 index.html을 띄울 모니터를 고를 수 있어요. 기본은 주 모니터.
+- 환경 변수 PF_OTHERS=0 이면 나머지 모니터에는 아무것도 띄우지 않아요. (그냥 GNOME 배경 사진)
 """
 import json
 import os
@@ -94,36 +96,46 @@ def main():
 
     start_server()
 
-    win = Gtk.Window(title='Pixel Field')
-    win.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
-    win.set_decorated(False)
-    win.set_skip_taskbar_hint(True)
-    win.set_skip_pager_hint(True)
-    win.set_keep_below(True)
-    win.set_accept_focus(False)
-    win.stick()
-
-    view = WebKit2.WebView()
-    view.set_background_color(Gdk.RGBA(0.494, 0.784, 0.961, 1))
-    view.load_uri('http://127.0.0.1:%d/index.html' % PORT)
-    win.add(view)
-
     display = Gdk.Display.get_default()
+    windows = []
 
-    def place(*_):
+    def make_window(page, geo):
+        win = Gtk.Window(title='Pixel Field')
+        win.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
+        win.set_decorated(False)
+        win.set_skip_taskbar_hint(True)
+        win.set_skip_pager_hint(True)
+        win.set_keep_below(True)
+        win.set_accept_focus(False)
+        win.stick()
+        view = WebKit2.WebView()
+        view.set_background_color(Gdk.RGBA(0.494, 0.784, 0.961, 1))
+        view.load_uri('http://127.0.0.1:%d/%s' % (PORT, page))
+        win.add(view)
+        win.move(geo.x, geo.y)
+        win.set_default_size(geo.width, geo.height)
+        win.resize(geo.width, geo.height)
+        win.show_all()
+        return win
+
+    def build(*_):
+        # 모니터마다 창 하나: 주 모니터는 포켓몬·시계가 있는 index.html, 나머지는 사진+시간대 색만 있는 plain.html
+        while windows:
+            windows.pop().destroy()
+        n = display.get_n_monitors()
         want = int(os.environ.get('PF_MONITOR', '-1'))
-        mon = None
-        if 0 <= want < display.get_n_monitors():
-            mon = display.get_monitor(want)
-        mon = mon or display.get_primary_monitor() or display.get_monitor(0)
-        g = mon.get_geometry()
-        win.move(g.x, g.y)
-        win.resize(g.width, g.height)
+        main_mon = display.get_monitor(want) if 0 <= want < n else None
+        main_mon = main_mon or display.get_primary_monitor() or display.get_monitor(0)
+        others = os.environ.get('PF_OTHERS', '1') != '0'
+        for i in range(n):
+            mon = display.get_monitor(i)
+            if mon == main_mon:
+                windows.append(make_window('index.html', mon.get_geometry()))
+            elif others:
+                windows.append(make_window('plain.html', mon.get_geometry()))
 
-    place()
-    display.get_default_screen().connect('monitors-changed', place)
-    win.connect('destroy', Gtk.main_quit)
-    win.show_all()
+    build()
+    display.get_default_screen().connect('monitors-changed', build)
     Gtk.main()
 
 

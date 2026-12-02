@@ -45,9 +45,12 @@ CPU/RAM 표시는 Lively의 시스템 정보 기능을 써요. 이 기능 때문
 
 이후에는 로그인할 때마다 자동으로 떠요. 기본 Wayland 세션에서는 바탕화면 뒤에 창을 깔 수 없어서 Xorg 세션이 필요해요.
 
+주 모니터에는 포켓몬·시계·날씨·CPU/RAM이, 나머지 모니터에는 사진과 시간대별 색만 떠요.
+
 - 설정: `~/.local/share/pixel-field/web/config.js`
 - 다시 실행: `pkill -f pixel-field.py; nohup python3 ~/.local/share/pixel-field/pixel-field.py >/dev/null 2>&1 &`
-- 다른 모니터에 띄우기: 실행할 때 앞에 `PF_MONITOR=1` (0부터 시작하는 모니터 번호)
+- 포켓몬을 다른 모니터에 띄우기: 실행할 때 앞에 `PF_MONITOR=1` (0부터 시작하는 모니터 번호)
+- 나머지 모니터는 그냥 사진만 두기: 실행할 때 앞에 `PF_OTHERS=0`
 - 지우기: `bash uninstall.sh`
 
 ## 사용한 것들
