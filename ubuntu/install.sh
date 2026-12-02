@@ -6,9 +6,25 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/.local/share/pixel-field"
 AUTOSTART="$HOME/.config/autostart/pixel-field.desktop"
 
-echo "== 1/5 필요한 패키지 설치 (sudo 비밀번호를 물어볼 수 있어요)"
-sudo apt-get update -qq
-sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+echo "== 1/5 필요한 패키지 확인"
+# sudo는 아래 패키지가 없을 때 apt로 설치하는 데만 써요. 나머지 단계는 전부 내 홈 폴더 안에서만 일어나요.
+if python3 -c "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('WebKit2', '4.1'); from gi.repository import Gtk, WebKit2" 2>/dev/null; then
+  echo "   필요한 패키지가 이미 있어요. sudo 없이 진행해요."
+else
+  MISSING=""
+  for p in python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1; do
+    dpkg -s "$p" >/dev/null 2>&1 || MISSING="$MISSING $p"
+  done
+  echo "   없는 패키지:$MISSING"
+  echo "   Ubuntu 공식 저장소의 패키지이고, 설치에만 관리자 권한(sudo)이 필요해요."
+  read -rp "   지금 설치할까요? (n을 누르면 직접 설치한 뒤 다시 실행하면 돼요) [Y/n] " ans
+  if [ "${ans:-Y}" = "n" ] || [ "${ans:-Y}" = "N" ]; then
+    echo "   직접 설치: sudo apt install$MISSING"
+    exit 1
+  fi
+  sudo apt-get update -qq
+  sudo apt-get install -y $MISSING
+fi
 
 echo "== 2/5 파일 복사: $DEST"
 KEEP=""
