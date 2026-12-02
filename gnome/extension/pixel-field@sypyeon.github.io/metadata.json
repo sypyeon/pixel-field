@@ -1,0 +1,8 @@
+{
+  "uuid": "pixel-field@sypyeon.github.io",
+  "name": "Pixel Field",
+  "description": "픽셀 들판 위를 포켓몬이 걸어다니는 움직이는 배경화면. pixel-field-renderer.py가 띄운 창을 바탕화면 층에 깔아요.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "url": "https://github.com/sypyeon/pixel-field"
+}

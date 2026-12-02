@@ -6,5 +6,8 @@ window.PF_CONFIG = {
   refresh: 1,       // 날씨 갱신 주기: 0 = 15분, 1 = 30분, 2 = 1시간
   motion: true,     // 포켓몬 움직이기
   autoTime: true,   // 해 지면 노을/밤 색으로 바꾸기
-  clock24: true     // 24시간제
+  clock24: true,    // 24시간제
+  // 아래 두 개는 Ubuntu 26.04 이상(gnome 폴더 버전)에서만 써요.
+  monitor: -1,      // 포켓몬·시계를 띄울 모니터 번호(0부터). -1 = 주 모니터
+  others: true      // 나머지 모니터에도 사진+시간대 색 띄우기. false = 아무것도 안 띄움(GNOME 기본 배경)
 };
