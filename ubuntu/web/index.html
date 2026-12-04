@@ -219,32 +219,115 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     }
     return out;
   }
-  function loadSprite(id) {
-    var url = SPR + 'versions/generation-v/black-white/animated/' + id + '.gif';
-    return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(decodeGif)
-      .catch(function () {
-        return new Promise(function (ok, no) {
-          var img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = function () { ok([{ img: img, d: 1e9 }]); };
-          img.onerror = no;
-          img.src = SPR + 'versions/generation-iii/emerald/' + id + '.png';
+  /* 인터넷에서 받은 그림은 브라우저 저장소(Cache Storage)에 넣어 두고 다음부터 거기서 꺼내 써요.
+     그래서 한 번 본 포켓몬은 인터넷 없이도 떠요. 저장소를 못 쓰는 환경이면 그냥 매번 받아요. */
+  var spriteCache = null;
+  function openCache() {
+    if (!spriteCache) {
+      spriteCache = (window.caches ? caches.open('pf-sprites') : Promise.reject(new Error('no cache')))
+        .catch(function () { return null; });
+    }
+    return spriteCache;
+  }
+  function cachedFetch(url) {
+    return openCache().then(function (cache) {
+      var hit = cache ? cache.match(url).catch(function () { return null; }) : Promise.resolve(null);
+      return hit.then(function (r) {
+        if (r) return r.arrayBuffer();
+        return fetch(url).then(function (r2) {
+          if (!r2.ok) { var e = new Error(r2.status); e.missing = r2.status === 404; throw e; }
+          if (cache) cache.put(url, r2.clone()).catch(function () {});
+          return r2.arrayBuffer();
         });
       });
+    });
+  }
+  function loadSprite(id) {
+    var gif = SPR + 'versions/generation-v/black-white/animated/' + id + '.gif';
+    var png = SPR + 'versions/generation-iii/emerald/' + id + '.png';
+    return cachedFetch(gif).then(decodeGif).catch(function (e) {
+      if (!e || !e.missing) throw e; // 인터넷이 안 될 때는 나중에 다시 시도해요
+      return cachedFetch(png).then(function (buf) {
+        return createImageBitmap(new Blob([buf])).then(function (bmp) { return [{ img: bmp, d: 1e9 }]; });
+      });
+    });
+  }
+  /* 인터넷이 아직 안 될 때(부팅 직후 등) 실패한 일은 20초, 40초, 80초 … 최대 5분 간격으로 다시 해요.
+     인터넷이 연결되는 순간(online 이벤트)에는 바로 다시 해요. */
+  var retries = [];
+  function retryLater(fn, n) {
+    var job = { fn: fn, timer: 0 };
+    job.timer = setTimeout(function () { retries.splice(retries.indexOf(job), 1); fn(); }, Math.min(300, 20 * Math.pow(2, n)) * 1000);
+    retries.push(job);
+  }
+  window.addEventListener('online', function () {
+    var jobs = retries;
+    retries = [];
+    jobs.forEach(function (job) { clearTimeout(job.timer); job.fn(); });
+  });
+  /* 인터넷이 안 돼서 오늘의 포켓몬을 못 불러오면, 4마리 모두 메타몽(132번)이 대신 나와요.
+     메타몽 그림·이름은 install.sh가 내 컴퓨터(ditto.gif, ditto.json)에 받아 둬요. 저장소에는 없어요.
+     진짜 포켓몬은 뒤에서 계속 다시 시도하다가, 4마리가 다 오면 바꿔 끼워요. */
+  var DITTO = 132, dittoMode = false, dittoFrames = null, dittoName = null, realNames = null;
+  function loadDitto() {
+    if (dittoFrames) return Promise.resolve(dittoFrames);
+    return fetch('ditto.gif').then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .catch(function () { return cachedFetch(SPR + 'versions/generation-v/black-white/animated/' + DITTO + '.gif'); })
+      .then(decodeGif).then(function (f) { dittoFrames = f; return f; });
+  }
+  function loadDittoName() {
+    if (dittoName) return;
+    var got = function (name) { if (name) { dittoName = name; store.set('field.dittoName', name); renderNames(); } };
+    fetch('ditto.json').then(function (r) { return r.json(); }).then(function (d) { got(d && d.name); })
+      .catch(function () {
+        var saved = store.get('field.dittoName');
+        if (saved) return got(saved);
+        return speciesName(DITTO).then(got);
+      }).catch(function () {});
+  }
+  function renderNames() {
+    var el = $('names');
+    if (dittoMode) { var n = dittoName || 'No.' + DITTO; el.textContent = [n, n, n, n].join(' · '); return; }
+    el.textContent = realNames ? realNames.join(' · ') : curIds.map(function (id) { return 'No.' + id; }).join(' · ');
+  }
+  function toMon(s, frames, i) {
+    return { s: s, frames: frames, total: frames.reduce(function (a, f) { return a + f.d; }, 0), phase: i * 317 };
+  }
+  function showMons(list) {
+    mons = list.slice().sort(function (a, b) { return a.s.y - b.s.y; });
+    drawMons();
   }
   function buildMons(ids) {
-    var gen = ++monsGen;
+    var gen = ++monsGen, real = [], got = 0;
+    dittoMode = false;
     mons = [];
     monsT0 = performance.now();
     ids.forEach(function (id, i) {
-      loadSprite(id).then(function (frames) {
-        if (gen !== monsGen) return;
-        var total = frames.reduce(function (a, f) { return a + f.d; }, 0);
-        mons.push({ s: SPOTS[i], frames: frames, total: total });
-        mons.sort(function (a, b) { return a.s.y - b.s.y; });
-        drawMons();
-      }).catch(function () {});
+      (function attempt(n) {
+        loadSprite(id).then(function (frames) {
+          if (gen !== monsGen) return;
+          real[i] = toMon(SPOTS[i], frames, i);
+          got++;
+          if (!dittoMode) showMons(real.filter(Boolean));
+          else if (got === ids.length) { dittoMode = false; showMons(real); renderNames(); }
+          // 인터넷이 될 때 메타몽도 미리 받아 둬요(install.sh가 못 받았을 때를 대비).
+          if (got === ids.length) { loadDitto().catch(function () {}); loadDittoName(); }
+        }).catch(function () {
+          if (gen !== monsGen) return;
+          if (!dittoMode) startDitto(gen);
+          retryLater(function () { if (gen === monsGen) attempt(n + 1); }, n);
+        });
+      })(0);
     });
+  }
+  function startDitto(gen) {
+    dittoMode = true;
+    renderNames();
+    loadDittoName();
+    loadDitto().then(function (frames) {
+      if (gen !== monsGen || !dittoMode) return;
+      showMons(SPOTS.map(function (s, i) { return toMon(s, frames, i); }));
+    }).catch(function () {}); // 메타몽 그림도 없으면 포켓몬 없이 둬요
   }
   function walkAt(s, t) {
     // CSS 시절 @keyframes walk / face와 같은 모양: 40% 동안 가고, 10% 쉬고, 40% 동안 돌아오고, 10% 쉬어요.
@@ -269,7 +352,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       cx.beginPath();
       cx.ellipse(x, s.y, 36, 6, 0, 0, Math.PI * 2);
       cx.fill();
-      var ft = m.total > 0 ? now % m.total : 0, f = m.frames[0];
+      var ft = m.total > 0 ? (now + m.phase) % m.total : 0, f = m.frames[0];
       for (var i = 0; i < m.frames.length; i++) { f = m.frames[i]; if (ft < f.d) break; ft -= f.d; }
       var iw = f.img.width * 2, ih = f.img.height * 2;
       cx.save();
@@ -283,22 +366,31 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     if (drawTimer) clearInterval(drawTimer);
     drawTimer = setInterval(drawMons, 1000 / FPS);
   }
+  var curIds = [];
   function loadMons(key) {
     var ids = pickIds(key);
-    buildMons(ids);
+    curIds = ids;
     var c = store.get('field.mons');
-    if (c && c.key === key && c.names) { $('names').textContent = c.names.join(' · '); return; }
-    $('names').textContent = ids.map(function (id) { return 'No.' + id; }).join(' · ');
-    Promise.all(ids.map(function (id) {
-      return fetch('https://pokeapi.co/api/v2/pokemon-species/' + id).then(function (r) { return r.json(); }).then(function (d) {
-        var ko = (d.names || []).filter(function (n) { return n.language && n.language.name === 'ko'; })[0];
-        return ko ? ko.name : d.name;
-      });
-    })).then(function (names) {
+    realNames = c && c.key === key && c.names ? c.names : null;
+    buildMons(ids);
+    renderNames();
+    if (!realNames) loadNames(key, ids, 0);
+  }
+  function speciesName(id) {
+    return fetch('https://pokeapi.co/api/v2/pokemon-species/' + id).then(function (r) { return r.json(); }).then(function (d) {
+      var ko = (d.names || []).filter(function (n) { return n.language && n.language.name === 'ko'; })[0];
+      return ko ? ko.name : d.name;
+    });
+  }
+  function loadNames(key, ids, n) {
+    Promise.all(ids.map(speciesName)).then(function (names) {
       if (dayKey !== key) return;
-      $('names').textContent = names.join(' · ');
+      realNames = names;
+      renderNames();
       store.set('field.mons', { key: key, names: names });
-    }).catch(function () {});
+    }).catch(function () {
+      retryLater(function () { if (dayKey === key) loadNames(key, ids, n + 1); }, n);
+    });
   }
   function applyMotion() { drawMons(); }
 
@@ -413,6 +505,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     if (Date.now() - wxAt > REFRESH_MIN[P.refresh] * 60000) scheduleWx(300);
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden) resume(); });
+  window.addEventListener('online', function () { scheduleWx(300); });
 
   /* ---------- 시작 ---------- */
   var cached = store.get('field.wx');

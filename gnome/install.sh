@@ -42,20 +42,30 @@ pkill -f "$DEST/pixel-field.py" 2>/dev/null || true
 rm -f "$DEST/pixel-field.py"
 
 echo "== 3/6 파일 복사: $DEST"
-KEEP=""
-if [ -f "$DEST/web/config.js" ]; then
-  KEEP="$(mktemp)"
-  cp "$DEST/web/config.js" "$KEEP"
-fi
+KEEP="$(mktemp -d)"
+for f in config.js ditto.gif ditto.json; do
+  if [ -f "$DEST/web/$f" ]; then cp "$DEST/web/$f" "$KEEP/"; fi
+done
 mkdir -p "$DEST"
 cp "$HERE/renderer/pixel-field-renderer.py" "$DEST/"
 chmod +x "$DEST/pixel-field-renderer.py"
 rm -rf "$DEST/web"
 cp -r "$WEB_SRC" "$DEST/web"
-if [ -n "$KEEP" ]; then
-  cp "$KEEP" "$DEST/web/config.js"
-  rm -f "$KEEP"
-  echo "   기존 config.js 설정은 그대로 유지했어요."
+if [ -f "$KEEP/config.js" ]; then echo "   기존 config.js 설정은 그대로 유지했어요."; fi
+cp "$KEEP/"* "$DEST/web/" 2>/dev/null || true
+rm -rf "$KEEP"
+# 인터넷이 안 될 때 대신 나오는 메타몽(132번) 그림과 이름을 내 컴퓨터에 받아 둬요. (저장소에는 넣지 않아요)
+if [ ! -s "$DEST/web/ditto.gif" ] || [ ! -s "$DEST/web/ditto.json" ]; then
+  SPR="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-v/black-white/animated/132.gif"
+  if curl -fsSL --max-time 20 "$SPR" -o "$DEST/web/ditto.gif.part" &&
+     curl -fsSL --max-time 20 "https://pokeapi.co/api/v2/pokemon-species/132" |
+       python3 -c "import json,sys; d=json.load(sys.stdin); n=[x['name'] for x in d['names'] if x['language']['name']=='ko']; json.dump({'name': (n or [d['name']])[0]}, open(sys.argv[1],'w'), ensure_ascii=False)" "$DEST/web/ditto.json"; then
+    mv "$DEST/web/ditto.gif.part" "$DEST/web/ditto.gif"
+    echo "   인터넷이 안 될 때 쓸 그림을 받아 뒀어요."
+  else
+    rm -f "$DEST/web/ditto.gif.part"
+    echo "   (인터넷이 안 돼서 오프라인용 그림은 나중에 받을게요. 다음에 install.sh를 다시 실행하거나, 인터넷이 될 때 자동으로 저장돼요.)"
+  fi
 fi
 if [ ! -f "$DEST/web/field-bg.jpg" ]; then
   echo "   ubuntu/web/field-bg.jpg 가 없어서 하늘색 배경으로 떠요. 사진을 넣고 install.sh를 다시 실행하면 돼요."
