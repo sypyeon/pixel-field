@@ -12,7 +12,6 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 #app{position:absolute;left:0;top:0;width:1280px;height:720px;overflow:hidden;transform-origin:0 0;background:#7ec8f5 url('field-bg.jpg') center bottom/cover no-repeat;image-rendering:pixelated}
 #tint{position:absolute;inset:0;pointer-events:none;transition:background 3s}
 #fx{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 2s}
-#fx.rain{opacity:.45;background-image:repeating-linear-gradient(105deg,transparent 0 22px,rgba(255,255,255,.6) 22px 24px,transparent 24px 64px)}
 #fx.snow{opacity:.75;background-image:radial-gradient(#fff 2px,transparent 2.5px),radial-gradient(#fff 1.5px,transparent 2px);background-size:90px 90px,60px 60px;background-position:0 0,30px 40px}
 
 #mons{position:absolute;left:0;top:0;width:1280px;height:720px;image-rendering:pixelated}
@@ -72,6 +71,8 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 
   /* ---------- 시간대 색 (낮 / 노을 / 밤) ---------- */
   var sun = null, wxKind = '';
+  // 미리보기용: 주소 뒤에 ?wx=rain (또는 snow, cloud, clear)을 붙이면 실제 날씨 대신 그 날씨로 보여요.
+  var FORCE_WX = (/[?&]wx=(rain|snow|cloud|clear)\b/.exec(location.search) || [])[1] || '';
   function phase() {
     if (!P.autoTime) return 'day';
     var now = Date.now(), d = new Date(), h = d.getHours() + d.getMinutes() / 60;
@@ -333,7 +334,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     // CSS 시절 @keyframes walk / face와 같은 모양: 40% 동안 가고, 10% 쉬고, 40% 동안 돌아오고, 10% 쉬어요.
     var q = (((t - s.delay) % s.dur) + s.dur) % s.dur / s.dur;
     var off = q < 0.4 ? s.dx * q / 0.4 : q < 0.5 ? s.dx : q < 0.9 ? s.dx * (1 - (q - 0.5) / 0.4) : 0;
-    var right = s.dx > 0, face = (q < 0.45 || q >= 0.95) ? !right : right; // true면 오른쪽을 봐요(원본 그림은 왼쪽을 봐요)
+    var right = s.dx > 0, face = (q < 0.45 || q >= 0.95) ? right : !right; // true면 오른쪽을 봐요(원본 그림은 왼쪽을 봐요)
     return { off: Math.round(off / 2) * 2, flip: face };
   }
   function hopAt(s, t) {
@@ -360,6 +361,53 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       if (w.flip) cx.scale(-1, 1);
       cx.drawImage(f.img, -Math.round(iw / 2), -ih, iw, ih);
       cx.restore();
+    });
+    if (wxKind === 'rain') drawRain(cx, now / 1000);
+  }
+
+  /* ---------- 비: 포켓몬과 같은 2px 픽셀로 그린 빗방울 ----------
+     빗방울마다 떨어질 땅 높이(land)가 달라요. 앞쪽(아래)에 떨어지는 방울일수록 길고 빨라서 원근감이 생겨요.
+     위치는 시간으로만 계산해서(상태 없음) 몇 fps로 그려도 같은 속도로 내려요. */
+  var RAIN_N = 150, SLANT = 0.25, rainDrops = null;
+  function makeRain() {
+    var seed = 7, rnd = function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    var drops = [];
+    for (var i = 0; i < RAIN_N; i++) {
+      var depth = rnd();                       // 0 = 먼 곳, 1 = 가까운 곳
+      drops.push({
+        x0: rnd() * (1280 + 200),
+        land: 548 + depth * 168,               // 들판 위에서 떨어지는 높이
+        speed: 520 + depth * 360 + rnd() * 80, // px/초
+        len: 6 + Math.round(depth * 4) * 2,    // 6 ~ 14px
+        phase: rnd() * 2000
+      });
+    }
+    return drops;
+  }
+  function px2(v) { return Math.round(v / 2) * 2; }
+  function drawRain(cx, t) {
+    if (!rainDrops) rainDrops = makeRain();
+    var night = phase() === 'night';
+    cx.fillStyle = night ? 'rgba(170,190,230,.35)' : 'rgba(225,238,255,.6)';
+    var splash = night ? 'rgba(170,190,230,.45)' : 'rgba(235,245,255,.75)';
+    rainDrops.forEach(function (d) {
+      var top = -40, hold = d.speed * 0.12, cycle = d.land - top + hold;
+      var y = (d.phase + t * d.speed) % cycle + top;
+      var x = d.x0 - SLANT * (y - top);
+      if (y < d.land) {
+        // 2px 블록을 비스듬히 쌓아 빗줄기 하나를 만들어요
+        var len = Math.min(d.len, d.land - y);
+        for (var k = 0; k < len; k += 2) cx.fillRect(px2(x - SLANT * k), px2(y + k), 2, 2);
+      } else {
+        // 땅에 닿은 순간: 작은 물방울이 양옆으로 튀어요
+        var sx = px2(d.x0 - SLANT * (d.land - top)), sy = px2(d.land);
+        cx.save();
+        cx.fillStyle = splash;
+        cx.fillRect(sx - 6, sy - 4, 2, 2);
+        cx.fillRect(sx + 4, sy - 4, 2, 2);
+        cx.fillRect(sx - 2, sy, 6, 2);
+        cx.restore();
+      }
     });
   }
   function startDrawing() {
@@ -437,10 +485,10 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       });
   }
   function paintWx(w) {
-    wxKind = w.kind;
+    wxKind = FORCE_WX || w.kind;
     if (w.rise && w.set) sun = { rise: w.rise, set: w.set };
     $('wx').textContent = w.city + ' · ' + w.label + ' ' + w.temp + ' (' + w.hi + ' / ' + w.lo + ')';
-    $('fx').className = w.kind === 'rain' || w.kind === 'snow' ? w.kind : '';
+    $('fx').className = wxKind === 'snow' ? 'snow' : '';
     themeKey = ''; applyTheme();
   }
   function loadWx() {
@@ -508,6 +556,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
   window.addEventListener('online', function () { scheduleWx(300); });
 
   /* ---------- 시작 ---------- */
+  if (FORCE_WX) { wxKind = FORCE_WX; $('fx').className = wxKind === 'snow' ? 'snow' : ''; }
   var cached = store.get('field.wx');
   if (cached && cached.data && cached.key === P.city + '|' + P.units) paintWx(cached.data);
   applyMotion();
