@@ -484,6 +484,37 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
         return (geoCache[city] = { lat: rs[0].latitude, lon: rs[0].longitude });
       });
   }
+  // city: 'auto'면 노트북 위치(GNOME 위치 서비스)로 날씨를 받아요. 좌표는 약 1km 단위로 반올림해서만 써요.
+  var AUTO_RE = /^(auto|자동)$/i, AUTO_FALLBACK = '서울';
+  function locate() {
+    return new Promise(function (ok, no) {
+      if (!navigator.geolocation) return no(new Error('noloc'));
+      navigator.geolocation.getCurrentPosition(function (p) {
+        ok({ lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) });
+      }, function () { no(new Error('noloc')); }, { timeout: 30000, maximumAge: 3600000 });
+    });
+  }
+  function placeName(p) {
+    return fetch('https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=ko&latitude=' + p.lat + '&longitude=' + p.lon)
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return (d && (d.city || d.locality || d.principalSubdivision)) || '내 위치'; })
+      .catch(function () { return '내 위치'; });
+  }
+  function here() {
+    var last = store.get('field.here');
+    return locate().then(function (p) {
+      if (last && last.lat === p.lat && last.lon === p.lon && last.name) return last;
+      return placeName(p).then(function (name) {
+        p.name = name;
+        store.set('field.here', p);
+        return p;
+      });
+    }, function (e) {
+      // 위치를 못 찾으면 마지막으로 찾은 곳, 그것도 없으면 서울을 써요. 다음 날씨 갱신 때 다시 찾아봐요.
+      if (last && last.name) return last;
+      return geocode(AUTO_FALLBACK).then(function (p) { return { lat: p.lat, lon: p.lon, name: AUTO_FALLBACK }; });
+    });
+  }
   function paintWx(w) {
     wxKind = FORCE_WX || w.kind;
     if (w.rise && w.set) sun = { rise: w.rise, set: w.set };
@@ -495,8 +526,10 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     clearTimeout(wxTimer);
     var city = (P.city || '').trim();
     if (!city) { $('wx').textContent = 'config.js에서 도시를 입력하세요'; return; }
-    var my = ++wxSeq, f = P.units === 1;
-    geocode(city).then(function (p) {
+    var my = ++wxSeq, f = P.units === 1, name = city;
+    var where = AUTO_RE.test(city) ? here() : geocode(city);
+    where.then(function (p) {
+      if (p.name) name = p.name;
       return fetch('https://api.open-meteo.com/v1/forecast?latitude=' + p.lat + '&longitude=' + p.lon +
         '&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1' +
         (f ? '&temperature_unit=fahrenheit' : '')).then(function (r) { return r.json(); });
@@ -504,7 +537,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       if (my !== wxSeq) return;
       var c = w.current, dly = w.daily, desc = describe(c.weather_code, c.is_day === 1);
       var data = {
-        city: city, kind: desc[0], label: desc[1], temp: Math.round(c.temperature_2m) + '°',
+        city: name, kind: desc[0], label: desc[1], temp: Math.round(c.temperature_2m) + '°',
         hi: Math.round(dly.temperature_2m_max[0]) + '°', lo: Math.round(dly.temperature_2m_min[0]) + '°',
         rise: dly.sunrise[0] * 1000, set: dly.sunset[0] * 1000
       };
@@ -514,7 +547,8 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       wxTimer = setTimeout(loadWx, REFRESH_MIN[P.refresh] * 60000);
     }).catch(function (e) {
       if (my !== wxSeq) return;
-      $('wx').textContent = city + ' · ' + (e && e.message === 'notfound' ? '도시를 찾지 못했어요' : '날씨를 불러오지 못했어요');
+      var why = e && e.message === 'notfound' ? '도시를 찾지 못했어요' : e && e.message === 'noloc' ? '위치를 찾지 못했어요' : '날씨를 불러오지 못했어요';
+      $('wx').textContent = (AUTO_RE.test(city) ? '내 위치' : city) + ' · ' + why;
       wxTimer = setTimeout(loadWx, 5 * 60000);
     });
   }

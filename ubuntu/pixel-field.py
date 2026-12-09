@@ -110,6 +110,9 @@ def main():
         win.stick()
         view = WebKit2.WebView()
         view.set_background_color(Gdk.RGBA(0.494, 0.784, 0.961, 1))
+        # config.js에서 city: 'auto'일 때 쓰는 위치 요청만 허락하고 나머지는 거절해요.
+        view.connect('permission-request', lambda _v, req: (
+            req.allow() if isinstance(req, WebKit2.GeolocationPermissionRequest) else req.deny()) or True)
         view.load_uri('http://127.0.0.1:%d/%s' % (PORT, page))
         win.add(view)
         win.move(geo.x, geo.y)

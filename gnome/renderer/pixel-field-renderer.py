@@ -149,6 +149,15 @@ def load_toolkit():
     return 3, Gdk, Gtk, WebKit2
 
 
+def on_permission(_view, req, WebKit):
+    # 페이지는 우리 로컬 파일뿐이에요. config.js에서 city: 'auto'일 때 쓰는 위치 요청만 허락하고 나머지는 거절해요.
+    if isinstance(req, WebKit.GeolocationPermissionRequest):
+        req.allow()
+    else:
+        req.deny()
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--primary', type=int, default=0)
@@ -195,6 +204,7 @@ def main():
         win.set_default_size(w, h)
         view = WebKit.WebView()
         view.set_background_color(bg)
+        view.connect('permission-request', on_permission, WebKit)
         view.load_uri('http://127.0.0.1:%d/%s' % (PORT, page))
         if gtk_ver == 4:
             win.set_child(view)
