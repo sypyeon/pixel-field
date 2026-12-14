@@ -6,16 +6,20 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f5}
 #bg{position:absolute;inset:0;background:#7ec8f5 url('field-bg.jpg') center bottom/cover no-repeat;image-rendering:pixelated}
+.bgl{position:absolute;inset:0;background:center bottom/cover no-repeat;image-rendering:pixelated;opacity:0;transition:opacity 3s;pointer-events:none}
 #tint{position:absolute;inset:0;transition:background 3s}
 #fx{position:absolute;inset:0;opacity:0;transition:opacity 2s}
+#rain{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
 #fx.rain{opacity:.45;background-image:repeating-linear-gradient(105deg,transparent 0 33px,rgba(255,255,255,.6) 33px 36px,transparent 36px 96px)}
 #fx.snow{opacity:.75;background-image:radial-gradient(#fff 3px,transparent 3.5px),radial-gradient(#fff 2px,transparent 2.5px);background-size:135px 135px,90px 90px;background-position:0 0,45px 60px}
 </style>
 </head>
 <body>
 <div id="bg"></div>
+<div class="bgl" id="bg-dawn"></div><div class="bgl" id="bg-evening"></div><div class="bgl" id="bg-night"></div>
 <div id="tint"></div>
 <div id="fx"></div>
+<canvas id="rain" width="1280" height="720"></canvas>
 <script src="config.js"></script>
 <script>
 (function () {
@@ -31,27 +35,91 @@ html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f5}
     set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
 
+  // 새벽·노을·밤에는 field-dawn.jpg / field-evening.jpg / field-night.jpg 로 사진을 바꿔 끼워요.
+  // 이 사진들이 없으면 예전처럼 색 필터를 덮어요.
+  var BG = {}, PHASES = ['dawn', 'evening', 'night'];
   function phase() {
     if (!P.autoTime) return 'day';
-    var now = Date.now(), d = new Date(), h = d.getHours() + d.getMinutes() / 60;
-    if (sun) {
-      if (now < sun.rise - 30 * 60000 || now > sun.set + 40 * 60000) return 'night';
-      if (now > sun.set - 60 * 60000 || now < sun.rise + 30 * 60000) return 'evening';
+    var now = Date.now(), M = 60000, d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    if (sun && sun.rise && sun.set) {
+      if (now < sun.rise - 45 * M || now > sun.set + 45 * M) return 'night';
+      if (now < sun.rise + 40 * M) return 'dawn';
+      if (now > sun.set - 60 * M) return 'evening';
       return 'day';
     }
-    if (h >= 19 || h < 6) return 'night';
+    if (h >= 19 || h < 5) return 'night';
+    if (h < 6.5) return 'dawn';
     return h >= 17 ? 'evening' : 'day';
   }
+  function loadBg(p) {
+    BG[p] = 'loading';
+    var im = new Image();
+    im.onload = function () { document.getElementById('bg-' + p).style.backgroundImage = "url('field-" + p + ".jpg')"; BG[p] = 'ok'; key = ''; apply(); };
+    im.onerror = function () { BG[p] = 'no'; key = ''; apply(); };
+    im.src = 'field-' + p + '.jpg';
+  }
+  var FALLBACK = {
+    dawn: 'linear-gradient(rgba(40,50,140,0.50),rgba(240,160,150,0.25))',
+    evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
+    night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
+  };
+  function paintBg(p, wet) {
+    if (p !== 'day' && !BG[p]) loadBg(p);
+    var img = BG[p] === 'ok';
+    PHASES.forEach(function (k) { document.getElementById('bg-' + k).style.opacity = k === p && img ? 1 : 0; });
+    document.getElementById('tint').style.background =
+      p === 'day' ? (wet ? 'rgba(70,90,110,0.35)' : 'transparent') :
+      img ? (wet ? 'rgba(50,60,80,0.28)' : 'transparent') : FALLBACK[p];
+    return BG[p] || '';
+  }
   function apply() {
-    var p = phase(), wet = kind === 'rain' || kind === 'snow', k = p + wet;
+    var p = phase(), wet = kind === 'rain' || kind === 'snow', k = p + kind + (BG[p] || '');
     if (k === key) return;
-    key = k;
-    document.getElementById('tint').style.background = {
-      day: wet ? 'rgba(70,90,110,0.35)' : 'transparent',
-      evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
-      night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
-    }[p];
-    document.getElementById('fx').className = wet ? kind : '';
+    key = p + kind + paintBg(p, wet);
+    document.getElementById('fx').className = kind === 'snow' ? 'snow' : '';
+    updateRain();
+  }
+
+  /* ---------- 비: 주 모니터와 같은 2px 픽셀 빗방울 (비 올 때만 1초에 10번 그려요) ---------- */
+  var RAIN_N = 150, SLANT = 0.25, rainDrops = null, rainTimer = null;
+  function makeRain() {
+    var seed = 7, rnd = function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    var drops = [];
+    for (var i = 0; i < RAIN_N; i++) {
+      var depth = rnd();
+      drops.push({ x0: rnd() * (1280 + 200), land: 548 + depth * 168, speed: 520 + depth * 360 + rnd() * 80,
+        len: 6 + Math.round(depth * 4) * 2, phase: rnd() * 2000 });
+    }
+    return drops;
+  }
+  function px2(v) { return Math.round(v / 2) * 2; }
+  function drawRain() {
+    var cv = document.getElementById('rain'), cx = cv.getContext('2d'), t = performance.now() / 1000;
+    cx.clearRect(0, 0, cv.width, cv.height);
+    if (kind !== 'rain') return;
+    if (!rainDrops) rainDrops = makeRain();
+    var night = phase() === 'night';
+    cx.fillStyle = night ? 'rgba(170,190,230,.35)' : 'rgba(225,238,255,.6)';
+    var splash = night ? 'rgba(170,190,230,.45)' : 'rgba(235,245,255,.75)';
+    rainDrops.forEach(function (d) {
+      var top = -40, hold = d.speed * 0.12, cycle = d.land - top + hold;
+      var y = (d.phase + t * d.speed) % cycle + top, x = d.x0 - SLANT * (y - top);
+      if (y < d.land) {
+        var len = Math.min(d.len, d.land - y);
+        for (var k = 0; k < len; k += 2) cx.fillRect(px2(x - SLANT * k), px2(y + k), 2, 2);
+      } else {
+        var sx = px2(d.x0 - SLANT * (d.land - top)), sy = px2(d.land);
+        cx.save(); cx.fillStyle = splash;
+        cx.fillRect(sx - 6, sy - 4, 2, 2); cx.fillRect(sx + 4, sy - 4, 2, 2); cx.fillRect(sx - 2, sy, 6, 2);
+        cx.restore();
+      }
+    });
+  }
+  function updateRain() {
+    var on = kind === 'rain';
+    if (on && !rainTimer) rainTimer = setInterval(drawRain, 100);
+    if (!on && rainTimer) { clearInterval(rainTimer); rainTimer = null; }
+    drawRain();
   }
   var tickTimer = null;
   function tick() {
@@ -88,7 +156,12 @@ html,body{margin:0;height:100%;overflow:hidden;background:#7ec8f5}
     clearTimeout(wxTimer);
     var city = (P.city || '').trim();
     if (!city) return;
-    geocode(city).then(function (p) {
+    // city: 'auto'면 주 모니터(index.html)가 찾아 둔 위치를 같이 써요. 아직 없으면 서울.
+    var here = store.get('field.here');
+    var where = /^(auto|자동)$/i.test(city)
+      ? (here && here.lat != null ? Promise.resolve(here) : geocode('서울'))
+      : geocode(city);
+    where.then(function (p) {
       return fetch('https://api.open-meteo.com/v1/forecast?latitude=' + p.lat + '&longitude=' + p.lon +
         '&current=weather_code&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1').then(function (r) { return r.json(); });
     }).then(function (w) {

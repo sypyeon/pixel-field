@@ -10,6 +10,7 @@
 html,body{margin:0;height:100%;background:#7ec8f5;overflow:hidden}
 body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-smoothing:none;user-select:none;cursor:default}
 #app{position:absolute;left:0;top:0;width:1280px;height:720px;overflow:hidden;transform-origin:0 0;background:#7ec8f5 url('field-bg.jpg') center bottom/cover no-repeat;image-rendering:pixelated}
+.bgl{position:absolute;inset:0;background:center bottom/cover no-repeat;image-rendering:pixelated;opacity:0;transition:opacity 3s;pointer-events:none}
 #tint{position:absolute;inset:0;pointer-events:none;transition:background 3s}
 #fx{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 2s}
 #fx.snow{opacity:.75;background-image:radial-gradient(#fff 2px,transparent 2.5px),radial-gradient(#fff 1.5px,transparent 2px);background-size:90px 90px,60px 60px;background-position:0 0,30px 40px}
@@ -30,6 +31,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 </head>
 <body>
 <div id="app">
+  <div class="bgl" id="bg-dawn"></div><div class="bgl" id="bg-evening"></div><div class="bgl" id="bg-night"></div>
   <div id="tint"></div>
   <div id="fx"></div>
   <canvas id="mons" width="1280" height="720"></canvas>
@@ -69,35 +71,54 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
   window.addEventListener('resize', fit);
   fit();
 
-  /* ---------- 시간대 색 (낮 / 노을 / 밤) ---------- */
+  /* ---------- 시간대 (새벽 / 낮 / 노을 / 밤) ---------- */
   var sun = null, wxKind = '';
   // 미리보기용: 주소 뒤에 ?wx=rain (또는 snow, cloud, clear)을 붙이면 실제 날씨 대신 그 날씨로 보여요.
   var FORCE_WX = (/[?&]wx=(rain|snow|cloud|clear)\b/.exec(location.search) || [])[1] || '';
+  // 새벽·노을·밤에는 field-dawn.jpg / field-evening.jpg / field-night.jpg 로 사진을 바꿔 끼워요.
+  // 이 사진들이 없으면 예전처럼 색 필터를 덮어요.
+  var BG = {}, PHASES = ['dawn', 'evening', 'night'];
   function phase() {
     if (!P.autoTime) return 'day';
-    var now = Date.now(), d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    var now = Date.now(), M = 60000, d = new Date(), h = d.getHours() + d.getMinutes() / 60;
     if (sun && sun.rise && sun.set) {
-      if (now < sun.rise - 30 * 60000 || now > sun.set + 40 * 60000) return 'night';
-      if (now > sun.set - 60 * 60000 || now < sun.rise + 30 * 60000) return 'evening';
+      if (now < sun.rise - 45 * M || now > sun.set + 45 * M) return 'night';
+      if (now < sun.rise + 40 * M) return 'dawn';
+      if (now > sun.set - 60 * M) return 'evening';
       return 'day';
     }
-    if (h >= 19 || h < 6) return 'night';
-    if (h >= 17) return 'evening';
-    return 'day';
+    if (h >= 19 || h < 5) return 'night';
+    if (h < 6.5) return 'dawn';
+    return h >= 17 ? 'evening' : 'day';
+  }
+  function loadBg(p) {
+    BG[p] = 'loading';
+    var im = new Image();
+    im.onload = function () { document.getElementById('bg-' + p).style.backgroundImage = "url('field-" + p + ".jpg')"; BG[p] = 'ok'; themeKey = ''; applyTheme(); };
+    im.onerror = function () { BG[p] = 'no'; themeKey = ''; applyTheme(); };
+    im.src = 'field-' + p + '.jpg';
+  }
+  var FALLBACK = {
+    dawn: 'linear-gradient(rgba(40,50,140,0.50),rgba(240,160,150,0.25))',
+    evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
+    night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
+  };
+  function paintBg(p, wet) {
+    if (p !== 'day' && !BG[p]) loadBg(p);
+    var img = BG[p] === 'ok';
+    PHASES.forEach(function (k) { document.getElementById('bg-' + k).style.opacity = k === p && img ? 1 : 0; });
+    document.getElementById('tint').style.background =
+      p === 'day' ? (wet ? 'rgba(70,90,110,0.35)' : 'transparent') :
+      img ? (wet ? 'rgba(50,60,80,0.28)' : 'transparent') : FALLBACK[p];
+    return BG[p] || '';
   }
   var themeKey = '';
   function applyTheme() {
     var p = phase(), wet = wxKind === 'rain' || wxKind === 'snow';
-    var key = p + wet;
+    var key = p + wet + (BG[p] || '');
     if (key === themeKey) return;
-    themeKey = key;
-    var tint = {
-      day: wet ? 'rgba(70,90,110,0.35)' : 'transparent',
-      evening: 'linear-gradient(rgba(240,120,90,0.35),rgba(120,60,110,0.30))',
-      night: 'linear-gradient(rgba(14,18,60,0.72),rgba(10,14,40,0.62))'
-    }[p];
-    var sh = { day: wet ? '#4a6378' : '#4a9ad0', evening: '#a0506a', night: '#0c1030' }[p];
-    $('tint').style.background = tint;
+    themeKey = p + wet + paintBg(p, wet);
+    var sh = { dawn: '#3c3c86', day: wet ? '#4a6378' : '#4a9ad0', evening: '#6a4aa8', night: '#0c1030' }[p];
     document.documentElement.style.setProperty('--sh', sh);
   }
 
