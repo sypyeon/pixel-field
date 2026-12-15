@@ -11,7 +11,12 @@
   "FileName": "index.html",
   "Arguments": "--system-information",
   "IsAbsolutePath": false,
-  "Id": "diorama",
-  "Tags": ["pixel", "pokemon", "clock", "weather"],
+  "Id": null,
+  "Tags": [
+    "pixel",
+    "pokemon",
+    "clock",
+    "weather"
+  ],
   "Version": 1
 }

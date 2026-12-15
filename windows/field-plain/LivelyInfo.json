@@ -11,7 +11,9 @@
   "FileName": "index.html",
   "Arguments": "",
   "IsAbsolutePath": false,
-  "Id": "fieldplain",
-  "Tags": ["pixel"],
+  "Id": null,
+  "Tags": [
+    "pixel"
+  ],
   "Version": 1
 }
