@@ -13,7 +13,6 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
 .bgl{position:absolute;inset:0;background:center bottom/cover no-repeat;image-rendering:pixelated;opacity:0;transition:opacity 3s;pointer-events:none}
 #tint{position:absolute;inset:0;pointer-events:none;transition:background 3s}
 #fx{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 2s}
-#fx.snow{opacity:.75;background-image:radial-gradient(#fff 2px,transparent 2.5px),radial-gradient(#fff 1.5px,transparent 2px);background-size:90px 90px,60px 60px;background-position:0 0,30px 40px}
 
 #mons{position:absolute;left:0;top:0;width:1280px;height:720px;image-rendering:pixelated}
 
@@ -384,6 +383,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
       cx.restore();
     });
     if (wxKind === 'rain') drawRain(cx, now / 1000);
+    else if (wxKind === 'snow') drawSnow(cx, now / 1000);
   }
 
   /* ---------- 비: 포켓몬과 같은 2px 픽셀로 그린 빗방울 ----------
@@ -406,6 +406,46 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     return drops;
   }
   function px2(v) { return Math.round(v / 2) * 2; }
+  // 눈: 2px(먼 곳) ~ 4px(가까운 곳) 눈송이가 좌우로 흔들리며 천천히 내려와 들판에 잠깐 쌓였다 사라져요.
+  var SNOW_N = 200, snowFlakes = null;
+  function makeSnow() {
+    var seed = 11, rnd = function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    var flakes = [];
+    for (var i = 0; i < SNOW_N; i++) {
+      var depth = rnd();
+      flakes.push({
+        x0: rnd() * 1280,
+        land: 548 + depth * 168,
+        speed: 26 + depth * 46 + rnd() * 10,   // px/초: 빗방울보다 열 배쯤 느려요
+        amp: 4 + depth * 10,                    // 좌우로 흔들리는 폭
+        freq: 0.5 + rnd() * 0.7,
+        size: depth > 0.85 ? 6 : depth > 0.4 ? 4 : 2, // 6이면 + 모양
+        phase: rnd() * 1000
+      });
+    }
+    return flakes;
+  }
+  function drawSnow(cx, t) {
+    if (!snowFlakes) snowFlakes = makeSnow();
+    var night = phase() === 'night';
+    var main = night ? 'rgba(205,215,245,.7)' : 'rgba(255,255,255,.95)';
+    var rest = night ? 'rgba(205,215,245,.45)' : 'rgba(255,255,255,.7)';
+    snowFlakes.forEach(function (f) {
+      var top = -20, hold = 2.5 * f.speed, cycle = f.land - top + hold; // 땅에서 2.5초 머물러요
+      var y = (f.phase * f.speed / 40 + t * f.speed) % cycle + top;
+      var landed = y >= f.land;
+      if (landed) y = f.land;
+      var sway = f.amp * Math.sin((landed ? (f.land - top) / f.speed : (y - top) / f.speed) * f.freq * 2 + f.phase);
+      var x = px2(f.x0 + sway), py = px2(y), s = f.size;
+      cx.fillStyle = landed ? rest : main;
+      if (s === 6) { // 가장 가까운 눈송이는 + 모양
+        cx.fillRect(x - 2, py - 4, 2, 6);
+        cx.fillRect(x - 4, py - 2, 6, 2);
+      } else {
+        cx.fillRect(x - s / 2, py - s / 2, s, s);
+      }
+    });
+  }
   function drawRain(cx, t) {
     if (!rainDrops) rainDrops = makeRain();
     var night = phase() === 'night';
@@ -540,7 +580,6 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
     wxKind = FORCE_WX || w.kind;
     if (w.rise && w.set) sun = { rise: w.rise, set: w.set };
     $('wx').textContent = w.city + ' · ' + w.label + ' ' + w.temp + ' (' + w.hi + ' / ' + w.lo + ')';
-    $('fx').className = wxKind === 'snow' ? 'snow' : '';
     themeKey = ''; applyTheme();
   }
   function loadWx() {
@@ -611,7 +650,7 @@ body{font-family:'Galmuri11','Malgun Gothic',sans-serif;color:#fff;-webkit-font-
   window.addEventListener('online', function () { scheduleWx(300); });
 
   /* ---------- 시작 ---------- */
-  if (FORCE_WX) { wxKind = FORCE_WX; $('fx').className = wxKind === 'snow' ? 'snow' : ''; }
+  if (FORCE_WX) { wxKind = FORCE_WX; }
   var cached = store.get('field.wx');
   if (cached && cached.data && cached.key === P.city + '|' + P.units) paintWx(cached.data);
   applyMotion();
